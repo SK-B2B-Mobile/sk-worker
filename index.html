@@ -238,7 +238,7 @@
     .insp-wrap { display:flex; flex-direction:column; gap:10px; margin-top:4px; }
     /* ★ DC 버튼 - 앰버 오렌지 */
     .btn-dblcheck { width:100%; padding:14px; border-radius:12px; border:none; cursor:pointer; font-size:14px; font-weight:900; background:linear-gradient(135deg,#f59e0b,#d97706); color:#0a1628; display:-webkit-flex; display:flex; -webkit-align-items:center; align-items:center; -webkit-justify-content:center; justify-content:center; gap:8px; -webkit-appearance:none; box-shadow:0 4px 16px rgba(245,158,11,0.35); letter-spacing:0.3px; }
-    .btn-dblcheck:active { transform:scale(0.97); }
+    .btn-dblcheck:active { transform:scale(0.97); filter:brightness(1.18); }
     /* ✓ 바운스 애니메이션 */
     @keyframes checkBounce { 0%,100%{transform:translateY(0) scale(1);opacity:1;} 30%{transform:translateY(-5px) scale(1.4);opacity:0.8;} 55%{transform:translateY(2px) scale(0.85);opacity:1;} 75%{transform:translateY(-2px) scale(1.1);opacity:1;} }
     .dc-check-bounce { font-size:17px; font-weight:900; color:#0a1628; animation:checkBounce 1.6s ease-in-out infinite; display:inline-block; flex-shrink:0; }
@@ -851,12 +851,21 @@ var _dcModalInv = null;
 // ★ 2026-07-14 변경: 모달을 열기 전에 서버에 먼저 "선점" 요청을 보내서, 다른
 //   작업자가 지금 이 오더를 보고 있으면 안 열리고 안내만 뜨도록 함(작업자가
 //   직접 카드를 눌러서 여는 경우 — 실패시 "OOO님이 검수 중입니다" 안내만 뜸).
+// ★ 2026-10-05 변경(현장 보고: 버튼을 눌러도 한참 반응이 없음) — 예전엔 서버 선점 응답이 올 때까지
+//   (느리면 수 초) 팝업이 안 열렸음. 이제 팝업을 "즉시" 열고 선점 확인은 뒤에서 진행. 다른 작업자가 이미
+//   검수 중이라는 답이 오면 그때 팝업을 닫고 안내(이 경우엔 내가 선점한 게 아니므로 해제 요청은 안 보냄).
 function openDCModal(inv) {
+  if (_dcModalInv === inv && document.getElementById('dcModalOverlay').classList.contains('open')) return; // 연타 방지
+  _actuallyOpenDCModal(inv);
   netClaimInspection(inv).then(function(res) {
+    var stillOpen = (_dcModalInv === inv) && document.getElementById('dcModalOverlay').classList.contains('open');
     if (res && res.ok) {
-      _actuallyOpenDCModal(inv);
-    } else {
+      if (!stillOpen) netReleaseInspectionClaim(inv); // 응답 오기 전에 이미 닫았으면 방금 잡은 선점을 풀어줌
+    } else if (stillOpen) {
       var who = (res && res.claimedBy) ? res.claimedBy : 'Another worker';
+      document.getElementById('dcModalOverlay').classList.remove('open');
+      document.body.style.overflow = '';
+      _dcModalInv = null; // 내 선점이 아니므로 release 호출 없이 닫음
       toast('⚠ ' + who + ' is currently inspecting this order', 'err');
     }
   });
@@ -1010,6 +1019,8 @@ function iConfirm(inv){
     inspEndAt: inspEndAt
   };
   closeDCModal();
+  // ★ 2026-10-05 — 저장 응답을 기다리지 않고 카드를 즉시 "Inspection Passed"(완료 상태)로 다시 그림
+  try { App.list(); App.kpis(); } catch(eUi) {}
 
   // ★ 2026-08-18 수정 — 예전엔 "서버 저장" + "전체 오더 목록(수백 건) 재조회"를
   //   순서대로 다 기다린 뒤에야 "완료" 토스트가 떴음(체감 대기시간이 김).
